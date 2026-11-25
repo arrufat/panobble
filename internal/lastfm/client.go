@@ -133,11 +133,15 @@ func (c *Client) do(req *http.Request, out any) error {
 		Message string `json:"message"`
 	}
 	if json.Unmarshal(body, &apiErr) == nil && apiErr.Error != 0 {
+		msg := fmt.Sprintf("last.fm error %d: %s", apiErr.Error, apiErr.Message)
+		if apiErr.Error == 10 || apiErr.Error == 26 {
+			msg += " (since 2026-12-01 an API key only works while its owner has Last.fm Pro)"
+		}
 		return &scrobble.APIError{
 			Class:      classify(apiErr.Error),
 			Code:       apiErr.Error,
 			HTTPStatus: resp.StatusCode,
-			Message:    fmt.Sprintf("last.fm error %d: %s", apiErr.Error, apiErr.Message),
+			Message:    msg,
 		}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -158,6 +162,8 @@ func (c *Client) do(req *http.Request, out any) error {
 func classify(code int) scrobble.Class {
 	switch code {
 	case 11, 29: // service offline, rate limit
+		return scrobble.ClassRetryable
+	case 10, 26: // invalid / suspended API key: Pro lapsed, keep the queue
 		return scrobble.ClassRetryable
 	case 6, 7: // invalid parameters, invalid resource
 		return scrobble.ClassTerminal

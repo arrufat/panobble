@@ -18,7 +18,11 @@ go build -o ~/.local/bin/panobble ./cmd/panobble
    and configure at least one scrobble target (both work simultaneously):
    - **Last.fm**: create an API account at
      <https://www.last.fm/api/account/create>, fill in
-     `api_key` / `api_secret`, then log in (opens a browser): `panobble auth`
+     `api_key` / `api_secret`, then log in (opens a browser): `panobble auth`.
+     Since 2026-12-01 Last.fm only accepts API keys whose owner has a
+     [Last.fm Pro](https://www.last.fm/pro) subscription. Without it, Last.fm
+     submissions fail with error 10 or 26 and are kept in the offline queue
+     until the key works again.
    - **ListenBrainz**: paste your user token from
      <https://listenbrainz.org/settings/> into `[listenbrainz].token`
      (`api_url` supports self-hosted instances)
