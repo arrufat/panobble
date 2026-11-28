@@ -74,6 +74,11 @@ type Tracker struct {
 	players map[string]*player
 	timerCh chan timerEvent
 
+	// goneScrobbled maps the bus name of a player that exited to the hash
+	// of the track it had just scrobbled, so a stream that drops off the
+	// bus and reappears is not scrobbled again (PlayingTrackInfo.putOriginals).
+	goneScrobbled map[string]uint64
+
 	// test hooks: overridable timings
 	metaWait      time.Duration
 	startPosLimit time.Duration
@@ -90,6 +95,7 @@ func New(cfg config.Config, pipeline *clean.Pipeline, submitter Submitter, log *
 		log:           log,
 		now:           time.Now,
 		players:       make(map[string]*player),
+		goneScrobbled: make(map[string]uint64),
 		timerCh:       make(chan timerEvent, 16),
 		metaWait:      metaWait,
 		startPosLimit: startPosLimit,
@@ -174,7 +180,9 @@ func (tr *Tracker) handleMprisEvent(ev mpris.Event) {
 		if ev.Removed {
 			return
 		}
-		p = &player{busName: ev.BusName, appID: ev.AppID}
+		p = &player{busName: ev.BusName, appID: ev.AppID,
+			resumeHash: tr.goneScrobbled[ev.BusName]}
+		delete(tr.goneScrobbled, ev.BusName)
 		tr.players[ev.BusName] = p
 	}
 
@@ -183,6 +191,9 @@ func (tr *Tracker) handleMprisEvent(ev mpris.Event) {
 		tr.commit(p)
 		tr.pause(p)
 		p.stopTimers()
+		if p.scrobbled == stateScrobbleSubmitted && p.hash == p.lastScrobbleHash {
+			tr.goneScrobbled[ev.BusName] = p.hash
+		}
 		delete(tr.players, ev.BusName)
 
 	case ev.Metadata != nil:
@@ -239,12 +250,24 @@ func (tr *Tracker) metadataChanged(p *player, md mpris.Metadata) {
 		armedForThis := p.scrobbleTimer != nil && p.lastScrobbleHash == p.hash
 
 		switch {
+		case p.resumeHash != 0 && p.hash == p.resumeHash && md.Duration <= 0:
+			// The player reappeared on the same track it scrobbled before
+			// exiting, with no duration (a radio stream): a continuation,
+			// not a repeat.
+			tr.log.Debug("player reappeared on the scrobbled track, not rescrobbling",
+				"title", md.Title)
+			p.lastScrobbleHash = p.hash
+			p.scrobbled = stateScrobbleSubmitted
+
 		case tr.shouldIgnore(p, md):
 			tr.cancel(p)
 
 		case (!armedForThis || onlyDurationUpdated) && p.lastPlayback == mpris.StatusPlaying:
 			// meta sent after play, or gapless playback
 			tr.arm(p)
+		}
+		if md.Title != "" {
+			p.resumeHash = 0 // only the first real track can be a continuation
 		}
 	}
 

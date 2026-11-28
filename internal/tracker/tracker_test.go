@@ -704,3 +704,60 @@ func TestResumeMidTrackIsNotReplay(t *testing.T) {
 		t.Fatalf("mid-track resume treated as replay: scrobbles=%d qualified=%d", s, h.sub.qualifiedCount())
 	}
 }
+
+func (h *harness) sendRemoved() {
+	h.events <- mpris.Event{BusName: testBus, AppID: testBus, Removed: true, Position: -1}
+}
+
+// playThenExit plays md until qualified, then removes the player so the
+// scrobble commits.
+func (h *harness) playThenExit(t *testing.T, md mpris.Metadata, wantScrobbles int) {
+	t.Helper()
+	before := h.sub.qualifiedCount()
+	h.sendMetadata(md)
+	h.sendStatus(mpris.StatusPlaying, 0)
+	if !waitFor(t, time.Second, func() bool { return h.sub.qualifiedCount() == before+1 }) {
+		t.Fatal("track never qualified")
+	}
+	h.sendRemoved()
+	if !waitFor(t, time.Second, func() bool { _, s := h.sub.counts(); return s == wantScrobbles }) {
+		t.Fatalf("want %d scrobbles", wantScrobbles)
+	}
+}
+
+func TestStreamReappearingIsNotRescrobbled(t *testing.T) {
+	h := newHarness(t, nil)
+	h.playThenExit(t, testTrack, 1) // testTrack has no duration, like a stream
+
+	// The player comes back on the same stream metadata.
+	h.sendMetadata(testTrack)
+	h.sendStatus(mpris.StatusPlaying, 0)
+	time.Sleep(150 * time.Millisecond) // > unknownDelay
+	if n := h.sub.qualifiedCount(); n != 1 {
+		t.Fatalf("reappeared stream qualified again (%d)", n)
+	}
+
+	// The stream moves on: the next track scrobbles normally.
+	h.sendMetadata(mpris.Metadata{Artist: "Other", Title: "Next", Album: "Album"})
+	if !waitFor(t, time.Second, func() bool { return h.sub.qualifiedTitle("Next") }) {
+		t.Fatal("next stream track never qualified")
+	}
+}
+
+func TestPlayerReappearingWithDurationRescrobbles(t *testing.T) {
+	h := newHarness(t, fastDelay)
+	md := testTrack
+	md.Duration = 4 * time.Minute
+	h.playThenExit(t, md, 1)
+
+	// A track with a known duration restarting is a new play.
+	h.playThenExit(t, md, 2)
+}
+
+func TestPlayerReappearingOnOtherTrackScrobbles(t *testing.T) {
+	h := newHarness(t, nil)
+	h.playThenExit(t, testTrack, 1)
+	h.playThenExit(t, mpris.Metadata{Artist: "Other", Title: "Next", Album: "Album"}, 2)
+	// The memory is spent: the first track coming back later is new again.
+	h.playThenExit(t, testTrack, 3)
+}

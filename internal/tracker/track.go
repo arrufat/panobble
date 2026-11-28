@@ -32,6 +32,7 @@ type player struct {
 	urlHost string
 
 	lastScrobbleHash uint64
+	resumeHash       uint64 // track scrobbled before the player last exited; 0 = none
 	scrobbled        scrobbledState
 	announced        scrobble.Track // as told to the Listener; zero = not announced
 	isPlaying        bool
