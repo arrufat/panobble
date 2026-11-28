@@ -761,3 +761,69 @@ func TestPlayerReappearingOnOtherTrackScrobbles(t *testing.T) {
 	// The memory is spent: the first track coming back later is new again.
 	h.playThenExit(t, testTrack, 3)
 }
+
+type fakeLover struct {
+	mu    sync.Mutex
+	loves []string // "love:Title" / "unlove:Title"
+}
+
+func (f *fakeLover) SetLoved(t scrobble.Track, loved bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	kind := "unlove"
+	if loved {
+		kind = "love"
+	}
+	f.loves = append(f.loves, kind+":"+t.Title)
+}
+
+func (f *fakeLover) snapshot() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.loves...)
+}
+
+func rated(md mpris.Metadata, r float64) mpris.Metadata {
+	md.UserRating, md.HasUserRating = r, true
+	return md
+}
+
+func TestRatingChangeLoves(t *testing.T) {
+	h := newHarness(t, nil)
+	lover := &fakeLover{}
+	h.tr.SetLover(lover) // before any event: the Run goroutine hasn't read it yet
+
+	h.sendMetadata(rated(testTrack, 0.2)) // initial state, not a change
+	h.sendStatus(mpris.StatusPlaying, 0)
+	waitFor(t, time.Second, func() bool { return h.lst.count() == 1 }) // cleaned
+
+	h.sendMetadata(rated(testTrack, 1))
+	h.sendMetadata(rated(testTrack, 1)) // republished, unchanged
+	h.sendMetadata(rated(testTrack, 0.6))
+	h.sendMetadata(testTrack)           // rating dropped
+	h.sendMetadata(rated(testTrack, 1)) // reappears: first value again
+	h.sendMetadata(rated(mpris.Metadata{Artist: "Other", Title: "Next", Album: "Album"}, 0.9))
+	time.Sleep(30 * time.Millisecond)
+
+	if got, want := lover.snapshot(), []string{"love:Song", "unlove:Song"}; !slices.Equal(got, want) {
+		t.Fatalf("loves = %v, want %v", got, want)
+	}
+	if _, s := h.sub.counts(); s != 0 {
+		t.Fatal("rating change must not commit the play")
+	}
+}
+
+func TestRatingIgnoredOnIgnoredTrack(t *testing.T) {
+	h := newHarness(t, nil)
+	lover := &fakeLover{}
+	h.tr.SetLover(lover)
+
+	albumless := mpris.Metadata{Artist: "Artist", Title: "Video"} // require_album drops it
+	h.sendMetadata(rated(albumless, 0))
+	h.sendStatus(mpris.StatusPlaying, 0)
+	h.sendMetadata(rated(albumless, 1))
+	time.Sleep(30 * time.Millisecond)
+	if got := lover.snapshot(); len(got) != 0 {
+		t.Fatalf("ignored track loved: %v", got)
+	}
+}

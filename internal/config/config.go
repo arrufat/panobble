@@ -25,6 +25,10 @@ type Scrobble struct {
 	DelayMaxSecs    int  `toml:"delay_max_secs"`
 	MinDurationSecs int  `toml:"min_duration_secs"`
 	NowPlaying      bool `toml:"now_playing"`
+	// LinkRatingToLoved loves a track on Last.fm when its rating in the
+	// player (xesam:userRating) changes to 0.75 or more, and unloves it when
+	// it changes to less (e.g. 4-5 of 5 stars is loved).
+	LinkRatingToLoved bool `toml:"link_rating_to_loved"`
 }
 
 type Players struct {

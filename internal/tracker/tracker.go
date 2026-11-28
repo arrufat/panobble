@@ -45,6 +45,12 @@ type Listener interface {
 	Ended(t scrobble.Track)
 }
 
+// Lover loves or unloves a track when the user rates it in the player.
+// Called on the tracker goroutine; must not block.
+type Lover interface {
+	SetLoved(t scrobble.Track, loved bool)
+}
+
 type nopListener struct{}
 
 func (nopListener) Playing(scrobble.Track)   {}
@@ -67,6 +73,7 @@ type Tracker struct {
 	pipeline  *clean.Pipeline
 	submitter Submitter
 	listener  Listener
+	lover     Lover // nil = player ratings are ignored
 	log       *slog.Logger
 
 	now func() time.Time // injectable for tests
@@ -111,6 +118,9 @@ func (tr *Tracker) SetListener(l Listener) {
 	}
 	tr.listener = l
 }
+
+// SetLover links player ratings to the loved state. Call before Run.
+func (tr *Tracker) SetLover(l Lover) { tr.lover = l }
 
 // Run consumes events until ctx is cancelled or the channel closes, then
 // commits any qualified-but-uncommitted scrobbles before returning.
@@ -218,6 +228,7 @@ func (tr *Tracker) metadataChanged(p *player, md mpris.Metadata) {
 	// Tolerance: some players re-publish a track with the duration drifting
 	// by tens of milliseconds, which would restart the play clock forever.
 	onlyDurationUpdated := sameAsOld && absDuration(md.Duration-p.lastDuration) > durationTolerance
+	tr.ratingChanged(p, md, sameAsOld)
 
 	// A late duration update must not restart an already-qualified track
 	// (it would journal and commit a second scrobble).
@@ -272,6 +283,26 @@ func (tr *Tracker) metadataChanged(p *player, md mpris.Metadata) {
 	}
 
 	p.lastDuration = md.Duration
+}
+
+// ratingChanged loves or unloves the playing track when the user changes its
+// rating in the player: 0.75 or more is loved (MediaListener.checkRatingChanged).
+// The first rating seen for a track is its existing state, not a change.
+// Only tracks that were cleaned (would scrobble) are acted on.
+func (tr *Tracker) ratingChanged(p *player, md mpris.Metadata, sameAsOld bool) {
+	old, hadOld := p.userRating, p.hasUserRating
+	p.userRating, p.hasUserRating = md.UserRating, md.HasUserRating
+	if tr.lover == nil || !sameAsOld || !hadOld || !md.HasUserRating || md.UserRating == old {
+		return
+	}
+	if p.cleaned.Title == "" {
+		tr.log.Debug("rating changed on a track that won't scrobble, ignoring", "title", md.Title)
+		return
+	}
+	loved := md.UserRating >= 0.75
+	tr.log.Info("rating changed", "rating", md.UserRating, "loved", loved,
+		"artist", p.cleaned.Artist, "title", p.cleaned.Title)
+	tr.lover.SetLoved(p.cleaned, loved)
 }
 
 // shouldIgnore reports tracks that must never scrobble: empty artist/title,

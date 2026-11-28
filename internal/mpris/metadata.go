@@ -36,6 +36,10 @@ type Metadata struct {
 	TrackNumber int
 	Duration    time.Duration // 0 = unknown
 	URLHost     string        // normalized; "" if no xesam:url
+
+	// UserRating is xesam:userRating, 0 to 1; valid only when HasUserRating.
+	UserRating    float64
+	HasUserRating bool
 }
 
 type PlaybackStatus int
@@ -122,6 +126,11 @@ func metadataFromMap(m map[string]dbus.Variant) Metadata {
 			md.Duration = time.Duration(us) * time.Microsecond
 		}
 	}
+	if v, ok := m["xesam:userRating"]; ok {
+		if r, ok := asFloat64(v.Value()); ok && r >= 0 {
+			md.UserRating, md.HasUserRating = min(r, 1), true
+		}
+	}
 	md.Title = strings.TrimSpace(md.Title)
 	md.Artist = strings.TrimSpace(md.Artist)
 	md.Album = strings.TrimSpace(md.Album)
@@ -191,4 +200,14 @@ func asInt64(v any) int64 {
 		return int64(n)
 	}
 	return 0
+}
+
+func asFloat64(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case int64, uint64, int32, uint32:
+		return float64(asInt64(n)), true
+	}
+	return 0, false
 }

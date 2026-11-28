@@ -83,7 +83,10 @@ const (
 	loveTimeout   = 15 * time.Second
 )
 
-var _ tracker.Listener = (*notifier)(nil)
+var (
+	_ tracker.Listener = (*notifier)(nil)
+	_ tracker.Lover    = (*notifier)(nil)
+)
 
 // newNotifier connects to the notification server and starts the worker.
 // lfm may be nil.
@@ -308,16 +311,24 @@ func (n *notifier) onAction(id uint32, action string) {
 	default:
 		return
 	}
-	t := s.track
+	n.setLoved(s.track, want)
+}
+
+// SetLoved implements tracker.Lover: a rating change in the player.
+func (n *notifier) SetLoved(t scrobble.Track, loved bool) {
+	n.post(func() { n.setLoved(t, loved) })
+}
+
+// setLoved loves or unloves t on Last.fm and shows the new state if t is
+// still the displayed track.
+func (n *notifier) setLoved(t scrobble.Track, want bool) {
+	if n.lfm == nil {
+		return
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(n.ctx, loveTimeout)
 		defer cancel()
-		var err error
-		if want {
-			err = n.lfm.Love(ctx, t.Artist, t.Title)
-		} else {
-			err = n.lfm.Unlove(ctx, t.Artist, t.Title)
-		}
+		err := setLoved(ctx, n.lfm, t, want)
 		n.post(func() {
 			if err != nil {
 				n.log.Warn("love/unlove failed", "love", want, "err", err,
@@ -325,11 +336,13 @@ func (n *notifier) onAction(id uint32, action string) {
 				return
 			}
 			n.log.Info("love state changed", "loved", want, "artist", t.Artist, "title", t.Title)
-			if n.cur != s {
+			if n.cur == nil || n.cur.track != t {
 				return // the track changed meanwhile; the change still applied on last.fm
 			}
-			s.loved = want
-			n.render()
+			n.cur.loved = want
+			if n.cur.id != 0 {
+				n.render() // otherwise the pending first render picks it up
+			}
 		})
 	}()
 }

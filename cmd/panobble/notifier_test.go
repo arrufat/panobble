@@ -468,3 +468,34 @@ func TestBuildNotification(t *testing.T) {
 		t.Errorf("plain body = %q, want %q", plain.Body, want)
 	}
 }
+
+func TestNotifierRatingLove(t *testing.T) {
+	lfm := newFakeLastfm()
+	n, srv := newTestNotifier(t, lfm)
+	id := showTrack(t, n, lfm, srv, trackA)
+
+	n.SetLoved(trackA, true)
+	lfm.loveGate <- struct{}{}
+	waitFor(t, func() bool { return srv.count() == 2 })
+	got := srv.last()
+	if got.ReplacesID != id || got.Actions[0] != "unlove" {
+		t.Errorf("rating love render: %+v", got)
+	}
+
+	// A rating change for a track no longer shown still reaches Last.fm.
+	n.Ended(trackA)
+	n.SetLoved(trackA, false)
+	lfm.loveGate <- struct{}{}
+	waitFor(t, func() bool {
+		lfm.mu.Lock()
+		defer lfm.mu.Unlock()
+		return len(lfm.loves) == 2
+	})
+	settle()
+	if srv.count() != 2 {
+		t.Errorf("ended play re-rendered: %+v", srv.notifs)
+	}
+	if !slices.Equal(lfm.loves, []string{"love:Alpha", "unlove:Alpha"}) {
+		t.Errorf("loves = %v", lfm.loves)
+	}
+}

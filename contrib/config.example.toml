@@ -19,6 +19,10 @@ delay_percent = 50
 delay_max_secs = 240
 min_duration_secs = 30
 now_playing = true
+# Love a track on Last.fm when you rate it 4 stars or more (75%) in the
+# player, unlove it when you lower the rating. Needs a player that publishes
+# xesam:userRating over MPRIS.
+link_rating_to_loved = false
 
 [players]
 # Run `panobble players` while your player is open to discover ids.

@@ -63,14 +63,27 @@ func cmdDaemon(args []string) error {
 
 	tr := tracker.New(cfg, pipeline, sub, log)
 
+	var notif *notifier
 	if cfg.Notifications.Enabled {
-		notif, err := newNotifier(cfg.Notifications, lfm, dataDir, log)
+		notif, err = newNotifier(cfg.Notifications, lfm, dataDir, log)
 		if err != nil {
 			log.Warn("desktop notifications unavailable", "err", err)
+			notif = nil
 		} else {
 			// Runs after the tracker drains, before the queue and watcher close.
 			defer notif.close()
 			tr.SetListener(notif)
+		}
+	}
+
+	if cfg.Scrobble.LinkRatingToLoved {
+		switch {
+		case lfm == nil:
+			log.Warn("link_rating_to_loved needs Last.fm, ignoring it")
+		case notif != nil:
+			tr.SetLover(notif) // keeps the notification's heart in sync
+		default:
+			tr.SetLover(lastfmLover{lfm: lfm, log: log})
 		}
 	}
 

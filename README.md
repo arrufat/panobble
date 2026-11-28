@@ -61,6 +61,10 @@ stops, the player exits, or the daemon shuts down. Pauses leave it as is.
 Set `silent = true` to skip the banner: the notification is only added to
 the notification list (GNOME shows low-urgency notifications that way).
 
+With `[scrobble] link_rating_to_loved = true`, rating the playing track in
+the player (`xesam:userRating`) loves it on Last.fm at 75% (4 of 5 stars) or
+more, and unloves it below that. This works with or without notifications.
+
 ## How it decides what to scrobble
 
 - Only players in `[players].allowed` (ids normalized: chromium's

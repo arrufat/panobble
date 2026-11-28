@@ -38,6 +38,8 @@ type player struct {
 	isPlaying        bool
 	lastPlayback     mpris.PlaybackStatus
 	lastDuration     time.Duration
+	userRating       float64 // last xesam:userRating seen; valid when hasUserRating
+	hasUserRating    bool
 
 	// startedAt is when this play began (the scrobble timestamp).
 	// playStartTime is the start of the current unpaused segment, the

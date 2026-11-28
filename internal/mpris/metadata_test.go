@@ -1,6 +1,10 @@
 package mpris
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/godbus/dbus/v5"
+)
 
 func TestNormalizeAppID(t *testing.T) {
 	cases := []struct{ in, want string }{
@@ -42,5 +46,29 @@ func TestNormalizeURLHost(t *testing.T) {
 		if got := NormalizeURLHost(c.in); got != c.want {
 			t.Errorf("NormalizeURLHost(%q) = %q, want %q", c.in, got, c.want)
 		}
+	}
+}
+
+func TestMetadataUserRating(t *testing.T) {
+	cases := []struct {
+		v     any
+		want  float64
+		rated bool
+	}{
+		{0.8, 0.8, true},
+		{0.0, 0, true},
+		{1.5, 1, true},
+		{-1.0, 0, false},
+		{"5", 0, false},
+	}
+	for _, c := range cases {
+		md := metadataFromMap(map[string]dbus.Variant{"xesam:userRating": dbus.MakeVariant(c.v)})
+		if md.HasUserRating != c.rated || md.UserRating != c.want {
+			t.Errorf("rating %v: got %v (rated %v), want %v (rated %v)",
+				c.v, md.UserRating, md.HasUserRating, c.want, c.rated)
+		}
+	}
+	if md := metadataFromMap(map[string]dbus.Variant{}); md.HasUserRating {
+		t.Error("missing rating reported as rated")
 	}
 }
