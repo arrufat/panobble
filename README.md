@@ -19,10 +19,11 @@ go build -o ~/.local/bin/panobble ./cmd/panobble
    - **Last.fm**: create an API account at
      <https://www.last.fm/api/account/create>, fill in
      `api_key` / `api_secret`, then log in (opens a browser): `panobble auth`.
-     Since 2026-12-01 Last.fm only accepts API keys whose owner has a
-     [Last.fm Pro](https://www.last.fm/pro) subscription. Without it, Last.fm
-     submissions fail with error 10 or 26 and are kept in the offline queue
-     until the key works again.
+     Since 2026-12-01 creating a new API key needs a
+     [Last.fm Pro](https://www.last.fm/pro) account, but a key keeps
+     scrobbling (and logging in) after the subscription ends, and keys
+     created before then work without Pro. Only the extras in the desktop
+     notification need the key's owner to have Pro (see below).
    - **ListenBrainz**: paste your user token from
      <https://listenbrainz.org/settings/> into `[listenbrainz].token`
      (`api_url` supports self-hosted instances)
@@ -55,7 +56,9 @@ notification (freedesktop `org.freedesktop.Notifications`, tested on GNOME
 Shell) for the track being scrobbled: artist, title and album, a `✓` once
 the play has qualified, and — when Last.fm is configured — your scrobble
 count for the track, whether you love it, a Love/Unlove button and a
-button that opens the track page in your browser. The
+button that opens the track page in your browser. The count, loved state
+and Love button use Last.fm methods that need the API key's owner to have
+Pro; without it they are left out (one warning in the log). The
 notification is updated in place on track change and removed when playback
 stops, the player exits, or the daemon shuts down. Pauses leave it as is.
 Set `silent = true` to skip the banner: the notification is only added to
@@ -63,7 +66,8 @@ the notification list (GNOME shows low-urgency notifications that way).
 
 With `[scrobble] link_rating_to_loved = true`, rating the playing track in
 the player (`xesam:userRating`) loves it on Last.fm at 75% (4 of 5 stars) or
-more, and unloves it below that. This works with or without notifications.
+more, and unloves it below that. This works with or without notifications,
+and needs the API key's owner to have Last.fm Pro.
 
 ## How it decides what to scrobble
 

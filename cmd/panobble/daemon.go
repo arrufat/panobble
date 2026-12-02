@@ -83,7 +83,7 @@ func cmdDaemon(args []string) error {
 		case notif != nil:
 			tr.SetLover(notif) // keeps the notification's heart in sync
 		default:
-			tr.SetLover(lastfmLover{lfm: lfm, log: log})
+			tr.SetLover(&lastfmLover{lfm: lfm, log: log})
 		}
 	}
 

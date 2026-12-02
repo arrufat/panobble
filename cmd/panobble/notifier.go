@@ -59,6 +59,12 @@ type notifier struct {
 	cancel context.CancelFunc
 
 	cur *shown // displayed play; async results compare the pointer for staleness
+
+	// Set when last.fm answers "Pro required" (error 33): the key's owner
+	// has no Pro, so the count/loved lookup or love/unlove is skipped for
+	// the rest of the session.
+	noInfo bool
+	noLove bool
 }
 
 // shown is the state of the displayed notification.
@@ -233,7 +239,7 @@ func (n *notifier) startPlay(t scrobble.Track) {
 	}
 	n.cur = s
 
-	if n.lfm == nil {
+	if n.lfm == nil || n.noInfo {
 		n.render()
 		return
 	}
@@ -252,6 +258,11 @@ func (n *notifier) startPlay(t scrobble.Track) {
 				s.url = info.URL
 			case lastfm.TrackNotFound(err):
 				n.log.Debug("track unknown to last.fm", "artist", t.Artist, "title", t.Title)
+			case lastfm.ProRequired(err):
+				if !n.noInfo {
+					n.noInfo = true
+					n.log.Warn("scrobble counts need a Last.fm API key whose owner has Pro; not showing them", "err", err)
+				}
 			default:
 				n.log.Warn("track info fetch failed", "err", err)
 			}
@@ -322,7 +333,7 @@ func (n *notifier) SetLoved(t scrobble.Track, loved bool) {
 // setLoved loves or unloves t on Last.fm and shows the new state if t is
 // still the displayed track.
 func (n *notifier) setLoved(t scrobble.Track, want bool) {
-	if n.lfm == nil {
+	if n.lfm == nil || n.noLove {
 		return
 	}
 	go func() {
@@ -330,6 +341,16 @@ func (n *notifier) setLoved(t scrobble.Track, want bool) {
 		defer cancel()
 		err := setLoved(ctx, n.lfm, t, want)
 		n.post(func() {
+			if lastfm.ProRequired(err) {
+				if !n.noLove {
+					n.noLove = true
+					n.log.Warn("love/unlove needs a Last.fm API key whose owner has Pro; disabling it", "err", err)
+					if n.cur != nil && n.cur.id != 0 {
+						n.render() // drop the Love button
+					}
+				}
+				return
+			}
 			if err != nil {
 				n.log.Warn("love/unlove failed", "love", want, "err", err,
 					"artist", t.Artist, "title", t.Title)
@@ -393,9 +414,11 @@ func (n *notifier) build(s *shown) notify.Notification {
 
 	var actions []string
 	if n.lfm != nil {
-		if s.loved {
+		switch {
+		case n.noLove:
+		case s.loved:
 			actions = []string{"unlove", "♥ Unlove"}
-		} else {
+		default:
 			actions = []string{"love", "♡ Love"}
 		}
 		actions = append(actions, "open", "Track page")

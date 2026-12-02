@@ -120,6 +120,7 @@ func TestErrorMapping(t *testing.T) {
 		{`{"error":7,"message":"Invalid resource"}`, 400, false, true, false},
 		{`{"error":10,"message":"Invalid API key"}`, 200, true, false, false},
 		{`{"error":26,"message":"Suspended API key"}`, 400, true, false, false},
+		{`{"error":33,"message":"Pro Required"}`, 403, true, false, false},
 		{`not json at all`, 502, true, false, false},
 	}
 	for _, tc := range cases {

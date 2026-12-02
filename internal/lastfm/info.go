@@ -69,6 +69,14 @@ func TrackNotFound(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Code == 6
 }
 
+// ProRequired reports last.fm error 33: since 2026-12-01 every method except
+// track.scrobble, track.updateNowPlaying, auth.getToken and auth.getSession
+// needs an API key whose owner has Last.fm Pro.
+func ProRequired(err error) bool {
+	var apiErr *scrobble.APIError
+	return errors.As(err, &apiErr) && apiErr.Code == 33
+}
+
 // Love marks the track as loved by the authenticated user.
 // Ported from Lastfm.loveOrUnlove.
 func (c *Client) Love(ctx context.Context, artist, title string) error {

@@ -499,3 +499,43 @@ func TestNotifierRatingLove(t *testing.T) {
 		t.Errorf("loves = %v", lfm.loves)
 	}
 }
+
+var errProRequired = &scrobble.APIError{Code: 33, HTTPStatus: 403, Message: "Pro Required"}
+
+func TestNotifierProRequiredInfo(t *testing.T) {
+	lfm := newFakeLastfm()
+	lfm.infoErr = errProRequired
+	n, srv := newTestNotifier(t, lfm)
+	showTrack(t, n, lfm, srv, trackA)
+
+	// The next play renders at once: no lookup is attempted.
+	n.Ended(trackA)
+	n.Playing(trackB)
+	waitFor(t, func() bool { return srv.count() == 2 })
+	if got := srv.last(); got.Actions[0] != "love" {
+		t.Errorf("love must stay available: %+v", got)
+	}
+}
+
+func TestNotifierProRequiredLove(t *testing.T) {
+	lfm := newFakeLastfm()
+	lfm.loveErr = errProRequired
+	n, srv := newTestNotifier(t, lfm)
+	id := showTrack(t, n, lfm, srv, trackA)
+
+	n.post(func() { n.onAction(id, "love") })
+	lfm.loveGate <- struct{}{}
+	waitFor(t, func() bool { return srv.count() == 2 })
+	if got := srv.last(); !slices.Equal(got.Actions, []string{"open", "Track page"}) {
+		t.Errorf("Love button not dropped: %+v", got.Actions)
+	}
+
+	// Rating changes are now ignored without calling last.fm.
+	n.SetLoved(trackA, true)
+	settle()
+	lfm.mu.Lock()
+	defer lfm.mu.Unlock()
+	if len(lfm.loves) != 1 {
+		t.Errorf("love retried after Pro required: %v", lfm.loves)
+	}
+}
