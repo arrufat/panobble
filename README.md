@@ -54,20 +54,27 @@ Set `PANOBBLE_DEBUG=1` for debug logs.
 With `[notifications] enabled = true` the daemon shows a resident desktop
 notification (freedesktop `org.freedesktop.Notifications`, tested on GNOME
 Shell) for the track being scrobbled: artist, title and album, a `✓` once
-the play has qualified, and — when Last.fm is configured — your scrobble
-count for the track, whether you love it, a Love/Unlove button and a
-button that opens the track page in your browser. The count, loved state
-and Love button use Last.fm methods that need the API key's owner to have
-Pro; without it they are left out (one warning in the log). The
-notification is updated in place on track change and removed when playback
+the play has qualified, and a Love/Unlove button. With Last.fm configured
+it also shows your scrobble count for the track and whether you love it,
+and has a button that opens the track page in your browser.
+
+Love and Unlove go to every configured service: Last.fm, and ListenBrainz
+as recording feedback. Last.fm's count, loved state and love need the API
+key's owner to have Pro; without it they are left out with one warning in
+the log, and loves still reach ListenBrainz. ListenBrainz identifies the
+track by the id it returned for the track's now-playing, so loving a track
+sends a now-playing first if none was sent for it. Self-hosted instances
+skip that lookup.
+
+The notification is updated in place on track change and removed when playback
 stops, the player exits, or the daemon shuts down. Pauses leave it as is.
 Set `silent = true` to skip the banner: the notification is only added to
 the notification list (GNOME shows low-urgency notifications that way).
 
 With `[scrobble] link_rating_to_loved = true`, rating the playing track in
-the player (`xesam:userRating`) loves it on Last.fm at 75% (4 of 5 stars) or
-more, and unloves it below that. This works with or without notifications,
-and needs the API key's owner to have Last.fm Pro.
+the player (`xesam:userRating`) loves it at 75% (4 of 5 stars) or more,
+and unloves it below that, on the same services as the Love button. This
+works with or without notifications.
 
 ## How it decides what to scrobble
 

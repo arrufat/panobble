@@ -61,10 +61,11 @@ type notifier struct {
 	cur *shown // displayed play; async results compare the pointer for staleness
 
 	// Set when last.fm answers "Pro required" (error 33): the key's owner
-	// has no Pro, so the count/loved lookup or love/unlove is skipped for
-	// the rest of the session.
+	// has no Pro, so the count/loved lookup is skipped for the rest of the
+	// session.
 	noInfo bool
-	noLove bool
+
+	love *lovers // services the Love button and ratings go to; nil = none
 }
 
 // shown is the state of the displayed notification.
@@ -96,12 +97,12 @@ var (
 
 // newNotifier connects to the notification server and starts the worker.
 // lfm may be nil.
-func newNotifier(cfg config.Notifications, lfm *lastfm.Client, dataDir string, log *slog.Logger) (*notifier, error) {
+func newNotifier(cfg config.Notifications, lfm *lastfm.Client, love *lovers, dataDir string, log *slog.Logger) (*notifier, error) {
 	client, err := notify.Connect()
 	if err != nil {
 		return nil, err
 	}
-	n := newNotifierWith(client, nil, log)
+	n := newNotifierWith(client, nil, love, log)
 	n.closeConn = client.Close
 	n.markup = serverMarkup(client, log)
 	if cfg.Silent {
@@ -122,12 +123,14 @@ func newNotifier(cfg config.Notifications, lfm *lastfm.Client, dataDir string, l
 	return n, nil
 }
 
-// newNotifierWith builds an unstarted notifier; lfm may be nil (untyped).
-func newNotifierWith(srv notifyServer, lfm lastfmAPI, log *slog.Logger) *notifier {
+// newNotifierWith builds an unstarted notifier; lfm (untyped) and love may
+// be nil.
+func newNotifierWith(srv notifyServer, lfm lastfmAPI, love *lovers, log *slog.Logger) *notifier {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &notifier{
 		srv:     srv,
 		lfm:     lfm,
+		love:    love,
 		icon:    "audio-x-generic",
 		urgency: urgencyNormal,
 		markup:  true,
@@ -300,7 +303,7 @@ func (n *notifier) dropCurrent() {
 }
 
 func (n *notifier) onAction(id uint32, action string) {
-	if n.cur == nil || n.cur.id != id || n.lfm == nil {
+	if n.cur == nil || n.cur.id != id {
 		return
 	}
 	s := n.cur
@@ -311,6 +314,9 @@ func (n *notifier) onAction(id uint32, action string) {
 	case "unlove":
 		want = false
 	case "open":
+		if n.lfm == nil {
+			return
+		}
 		url := s.url
 		if url == "" {
 			url = lastfm.TrackURL(s.track.Artist, s.track.Title)
@@ -330,40 +336,29 @@ func (n *notifier) SetLoved(t scrobble.Track, loved bool) {
 	n.post(func() { n.setLoved(t, loved) })
 }
 
-// setLoved loves or unloves t on Last.fm and shows the new state if t is
-// still the displayed track.
+// setLoved loves or unloves t on every love-capable service and shows the
+// new state if t is still the displayed track.
 func (n *notifier) setLoved(t scrobble.Track, want bool) {
-	if n.lfm == nil || n.noLove {
+	if !n.love.available() {
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(n.ctx, loveTimeout)
 		defer cancel()
-		err := setLoved(ctx, n.lfm, t, want)
+		ok := n.love.set(ctx, t, want)
 		n.post(func() {
-			if lastfm.ProRequired(err) {
-				if !n.noLove {
-					n.noLove = true
-					n.log.Warn("love/unlove needs a Last.fm API key whose owner has Pro; disabling it", "err", err)
-					if n.cur != nil && n.cur.id != 0 {
-						n.render() // drop the Love button
-					}
-				}
-				return
+			if n.cur == nil || n.cur.id == 0 {
+				return // nothing shown, or the pending first render picks it up
 			}
-			if err != nil {
-				n.log.Warn("love/unlove failed", "love", want, "err", err,
-					"artist", t.Artist, "title", t.Title)
-				return
+			switch {
+			case ok && n.cur.track == t:
+				n.cur.loved = want
+			case !n.love.available():
+				// every service refused for good: drop the Love button
+			default:
+				return // failed, or the track changed meanwhile
 			}
-			n.log.Info("love state changed", "loved", want, "artist", t.Artist, "title", t.Title)
-			if n.cur == nil || n.cur.track != t {
-				return // the track changed meanwhile; the change still applied on last.fm
-			}
-			n.cur.loved = want
-			if n.cur.id != 0 {
-				n.render() // otherwise the pending first render picks it up
-			}
+			n.render()
 		})
 	}()
 }
@@ -413,14 +408,14 @@ func (n *notifier) build(s *shown) notify.Notification {
 	body := strings.Join(parts, " · ")
 
 	var actions []string
-	if n.lfm != nil {
-		switch {
-		case n.noLove:
-		case s.loved:
+	if n.love.available() {
+		if s.loved {
 			actions = []string{"unlove", "♥ Unlove"}
-		default:
+		} else {
 			actions = []string{"love", "♡ Love"}
 		}
+	}
+	if n.lfm != nil {
 		actions = append(actions, "open", "Track page")
 	}
 

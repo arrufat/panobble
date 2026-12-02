@@ -1,5 +1,5 @@
 // Package listenbrainz is a minimal ListenBrainz API client covering token
-// validation, now-playing and listen submission.
+// validation, now-playing, listen submission and love/unlove feedback.
 //
 // Protocol details (submit-listens payload, listen types, token auth) are
 // ported from pano-scrobbler's ListenBrainz.kt and ListenBrainzDataClasses.kt.
@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/arrufat/panobble/internal/scrobble"
@@ -26,6 +27,12 @@ type Client struct {
 	HTTP          *http.Client
 	UserAgent     string
 	ClientVersion string // reported as submission_client_version
+
+	official bool // BaseURL is api.listenbrainz.org
+
+	mu      sync.Mutex
+	npTrack scrobble.Track // last now-playing track with a known msid
+	npMSID  string
 }
 
 func NewClient(token, baseURL string) *Client {
@@ -36,6 +43,7 @@ func NewClient(token, baseURL string) *Client {
 		baseURL += "/"
 	}
 	return &Client{
+		official:  baseURL == DefaultAPIRoot,
 		Token:     token,
 		BaseURL:   baseURL,
 		HTTP:      &http.Client{Timeout: 30 * time.Second},
@@ -112,18 +120,30 @@ func (c *Client) ValidateToken(ctx context.Context) (string, error) {
 	return out.UserName, nil
 }
 
-func (c *Client) submitListens(ctx context.Context, listenType string, ps []payload) error {
+// submitListens posts listens. A playing_now submission asks for the
+// recording msid ListenBrainz assigned, which feedback needs, and returns
+// it ("" if the server sends none, e.g. an older self-hosted instance).
+func (c *Client) submitListens(ctx context.Context, listenType string, ps []payload) (string, error) {
 	body, err := json.Marshal(listen{ListenType: listenType, Payload: ps})
 	if err != nil {
-		return err
+		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		c.BaseURL+"1/submit-listens", bytes.NewReader(body))
+	url := c.BaseURL + "1/submit-listens"
+	if listenType == "playing_now" {
+		url += "?return_msid=true"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	return c.do(req, nil)
+	var out struct {
+		RecordingMSID string `json:"recording_msid"`
+	}
+	if err := c.do(req, &out); err != nil {
+		return "", err
+	}
+	return out.RecordingMSID, nil
 }
 
 // do sends the request with auth headers and decodes the JSON response into

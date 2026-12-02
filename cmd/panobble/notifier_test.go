@@ -136,10 +136,12 @@ func newTestNotifier(t *testing.T, lfm *fakeLastfm) (*notifier, *fakeServer) {
 	t.Helper()
 	srv := &fakeServer{}
 	var api lastfmAPI
+	var love *lovers
 	if lfm != nil {
 		api = lfm
+		love = &lovers{targets: []*loveTarget{lastfmTarget(lfm)}, log: slog.New(slog.DiscardHandler)}
 	}
-	n := newNotifierWith(srv, api, slog.New(slog.DiscardHandler))
+	n := newNotifierWith(srv, api, love, slog.New(slog.DiscardHandler))
 	n.start()
 	t.Cleanup(n.close)
 	return n, srv
@@ -434,7 +436,9 @@ func TestBuildNotification(t *testing.T) {
 	} {
 		n := &notifier{icon: "icon", urgency: urgencyNormal, markup: true}
 		if tc.canLove {
-			n.lfm = newFakeLastfm()
+			fake := newFakeLastfm()
+			n.lfm = fake
+			n.love = &lovers{targets: []*loveTarget{lastfmTarget(fake)}}
 		}
 		got := n.build(&tc.s)
 		if got.Summary != tc.summary {
@@ -537,5 +541,40 @@ func TestNotifierProRequiredLove(t *testing.T) {
 	defer lfm.mu.Unlock()
 	if len(lfm.loves) != 1 {
 		t.Errorf("love retried after Pro required: %v", lfm.loves)
+	}
+}
+
+func TestNotifierLoveFallsBackToListenbrainz(t *testing.T) {
+	lfm := newFakeLastfm()
+	lfm.loveErr = errProRequired
+	n, srv := newTestNotifier(t, lfm)
+	var lbLoves []bool
+	var mu sync.Mutex
+	n.love.targets = append(n.love.targets, &loveTarget{name: "listenbrainz",
+		set: func(_ context.Context, _ scrobble.Track, loved bool) error {
+			mu.Lock()
+			defer mu.Unlock()
+			lbLoves = append(lbLoves, loved)
+			return nil
+		}})
+	id := showTrack(t, n, lfm, srv, trackA)
+
+	n.post(func() { n.onAction(id, "love") })
+	lfm.loveGate <- struct{}{}
+	waitFor(t, func() bool { return srv.count() == 2 })
+	if got := srv.last(); got.Actions[0] != "unlove" {
+		t.Errorf("love via listenbrainz not shown: %+v", got.Actions)
+	}
+
+	// Last.fm is now skipped; listenbrainz still takes the unlove.
+	n.post(func() { n.onAction(id, "unlove") })
+	waitFor(t, func() bool { return srv.count() == 3 })
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(lbLoves, []bool{true, false}) {
+		t.Errorf("listenbrainz loves = %v", lbLoves)
+	}
+	if len(lfm.loves) != 1 {
+		t.Errorf("last.fm retried after Pro required: %v", lfm.loves)
 	}
 }

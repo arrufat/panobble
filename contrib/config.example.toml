@@ -19,9 +19,10 @@ delay_percent = 50
 delay_max_secs = 240
 min_duration_secs = 30
 now_playing = true
-# Love a track on Last.fm when you rate it 4 stars or more (75%) in the
-# player, unlove it when you lower the rating. Needs a player that publishes
-# xesam:userRating over MPRIS, and an API key whose owner has Last.fm Pro.
+# Love a track when you rate it 4 stars or more (75%) in the player, unlove
+# it when you lower the rating. Goes to ListenBrainz (as feedback) and to
+# Last.fm (only with an API key whose owner has Pro). Needs a player that
+# publishes xesam:userRating over MPRIS.
 link_rating_to_loved = false
 
 [players]
@@ -38,9 +39,10 @@ blocked_hostnames = []
 
 [notifications]
 # Desktop notification (freedesktop / GNOME) for the track being scrobbled.
-# With Last.fm configured it shows your scrobble count for the track and a
-# Love/Unlove button and a link to the track page (the count and Love need
-# an API key whose owner has Last.fm Pro). Off by default.
+# Has a Love/Unlove button (Last.fm and/or ListenBrainz). With Last.fm it
+# also shows your scrobble count for the track and a link to the track page
+# (the count and Last.fm love need an API key whose owner has Pro).
+# Off by default.
 enabled = false
 # Low urgency: update the notification list without popping up a banner on
 # every track change (GNOME shows low-urgency notifications silently).

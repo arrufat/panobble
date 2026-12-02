@@ -3,6 +3,7 @@ package listenbrainz
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -165,5 +166,80 @@ func TestValidateToken(t *testing.T) {
 	_, err = c.ValidateToken(context.Background())
 	if !scrobble.NeedsReauth(err) {
 		t.Errorf("invalid token should classify as NeedsReauth, got %v", err)
+	}
+}
+
+// feedbackServer answers now-playing with msid "M1" and records feedback
+// bodies and now-playing calls.
+func feedbackServer(t *testing.T) (*Client, *[]map[string]any, *int) {
+	t.Helper()
+	var feedback []map[string]any
+	nowPlaying := 0
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		body := decodeListen(t, r)
+		switch r.URL.Path {
+		case "/1/submit-listens":
+			if r.URL.Query().Get("return_msid") != "true" {
+				t.Errorf("now-playing without return_msid: %s", r.URL)
+			}
+			nowPlaying++
+			fmt.Fprint(w, `{"status":"ok","recording_msid":"M1"}`)
+		case "/1/feedback/recording-feedback":
+			feedback = append(feedback, body)
+			fmt.Fprint(w, `{"status":"ok"}`)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	})
+	return c, &feedback, &nowPlaying
+}
+
+var lbTrack = scrobble.Track{Artist: "A", Title: "T", Album: "L", Timestamp: time.Now()}
+
+func TestLoveUsesNowPlayingMSID(t *testing.T) {
+	c, feedback, np := feedbackServer(t)
+	ctx := context.Background()
+	if err := c.NowPlaying(ctx, lbTrack); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Love(ctx, lbTrack); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Unlove(ctx, lbTrack); err != nil {
+		t.Fatal(err)
+	}
+	if *np != 1 {
+		t.Errorf("now-playing calls = %d, want 1 (msid reused)", *np)
+	}
+	want := []string{`map[recording_msid:M1 score:1]`, `map[recording_msid:M1 score:0]`}
+	if len(*feedback) != 2 || fmt.Sprint((*feedback)[0]) != want[0] || fmt.Sprint((*feedback)[1]) != want[1] {
+		t.Errorf("feedback = %v, want %v", *feedback, want)
+	}
+}
+
+func TestLoveLooksUpMSIDOnOfficialServer(t *testing.T) {
+	c, feedback, np := feedbackServer(t)
+	c.official = true
+	if err := c.Love(context.Background(), lbTrack); err != nil {
+		t.Fatal(err)
+	}
+	if *np != 1 || len(*feedback) != 1 {
+		t.Errorf("now-playing = %d, feedback = %v; want a lookup then feedback", *np, *feedback)
+	}
+}
+
+func TestLoveSkipsUnknownMSIDOnSelfHosted(t *testing.T) {
+	c, feedback, np := feedbackServer(t)
+	ctx := context.Background()
+	other := lbTrack
+	other.Title = "Other"
+	if err := c.NowPlaying(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Love(ctx, lbTrack); !errors.Is(err, ErrNoMSID) {
+		t.Fatalf("err = %v, want ErrNoMSID", err)
+	}
+	if *np != 1 || len(*feedback) != 0 {
+		t.Errorf("now-playing = %d, feedback = %v; want no lookup, no feedback", *np, *feedback)
 	}
 }
